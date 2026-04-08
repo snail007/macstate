@@ -11,12 +11,12 @@ private enum MetricSegmentKind: CaseIterable {
     case battery
     case gpu
     case gpuTemp
+    case settings
 }
 
 @MainActor
 final class StatusBarController: NSObject, NSPopoverDelegate {
     private let metricsItem: NSStatusItem
-    private let settingsItem: NSStatusItem
 
     private let popover = NSPopover()
     private var cancellables = Set<AnyCancellable>()
@@ -63,13 +63,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     init(manager: MonitorManager) {
         self.manager = manager
 
-        settingsItem = NSStatusBar.system.statusItem(withLength: 18)
         metricsItem = NSStatusBar.system.statusItem(withLength: 10)
 
         super.init()
 
         setupPopover()
-        setupSettingsItem()
         setupMetricsButton()
         setupInitialSegmentVisibility()
         observeDataChanges()
@@ -105,15 +103,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         }
     }
 
-    private func setupSettingsItem() {
-        settingsItem.button?.target = self
-        settingsItem.button?.action = #selector(settingsItemClicked(_:))
-        let icon = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: L10n.shared.settings)
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-        settingsItem.button?.image = icon?.withSymbolConfiguration(config)
-        settingsItem.length = 18
-    }
-
     private func setupMetricsButton() {
         guard let button = metricsItem.button else { return }
         button.target = self
@@ -131,6 +120,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         segmentVisibility[.battery] = BatteryService.hasBattery && BatteryToggle.shared.enabled
         segmentVisibility[.gpu] = GPUService.hasGPU && GpuToggle.shared.enabled
         segmentVisibility[.gpuTemp] = GPUService.hasGPU && GpuTempToggle.shared.enabled
+        segmentVisibility[.settings] = true
     }
 
     private func scheduleRender() {
@@ -149,7 +139,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let iconSize: CGFloat = 12
         let iconTextGap: CGFloat = 2
 
-        let order: [MetricSegmentKind] = [.network, .memory, .cpu, .cpuTemp, .fan, .battery, .gpu, .gpuTemp]
+        let order: [MetricSegmentKind] = [.network, .memory, .cpu, .cpuTemp, .fan, .battery, .gpu, .gpuTemp, .settings]
 
         struct SegmentInfo {
             let kind: MetricSegmentKind
@@ -173,6 +163,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             case .battery: iconName = self.pendingBatteryIcon
             case .gpu: iconName = "display"
             case .gpuTemp: iconName = "thermometer.sun.fill"
+            case .settings: iconName = "slider.horizontal.3"
             }
 
             var actualIconW = iconSize
@@ -188,6 +179,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
             let width: CGFloat
             switch kind {
+            case .settings:
+                width = actualIconW
             case .network:
                 let topStr = "↑\(pendingNetUpload)"
                 let bottomStr = "↓\(pendingNetDownload)"
@@ -243,6 +236,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 case .battery: iconName = self.pendingBatteryIcon
                 case .gpu: iconName = "display"
                 case .gpuTemp: iconName = "thermometer.sun.fill"
+                case .settings: iconName = "slider.horizontal.3"
                 }
 
                 var actualIconW = iconSize
@@ -327,7 +321,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
                 let textX = x + actualIconW + iconTextGap
 
-                if seg.kind == .network {
+                if seg.kind == .settings {
+                } else if seg.kind == .network {
                     let topStr = "↑\(self.pendingNetUpload)"
                     let bottomStr = "↓\(self.pendingNetDownload)"
                     let attrs: [NSAttributedString.Key: Any] = [
@@ -586,18 +581,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     // MARK: - Click Handling
 
-    @objc private func settingsItemClicked(_ sender: NSStatusBarButton) {
-        if popover.isShown {
-            popover.performClose(sender)
-        } else {
-            let hc = NSHostingController(rootView: PopoverView(manager: manager))
-            hostingController = hc
-            popover.contentViewController = hc
-            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
-        }
-    }
-
     @objc private func metricsItemClicked(_ sender: NSStatusBarButton) {
         guard let event = NSApp.currentEvent else {
             showCpuUsageTooltip(button: sender)
@@ -644,6 +627,22 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             showGpuTooltip(button: button, kind: kind)
         case .gpuTemp:
             showGpuTempTooltip(button: button, kind: kind)
+        case .settings:
+            toggleSettingsPopover(button: button)
+        }
+    }
+
+    private func toggleSettingsPopover(button: NSStatusBarButton) {
+        dismissActiveTip()
+        if popover.isShown {
+            popover.performClose(button)
+        } else {
+            let hc = NSHostingController(rootView: PopoverView(manager: manager))
+            hostingController = hc
+            popover.contentViewController = hc
+            let rect = segmentRect(for: .settings, in: button)
+            popover.show(relativeTo: rect, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
         }
     }
 
