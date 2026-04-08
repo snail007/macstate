@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.8.0] - 2026-04-08
+
+### 优化 / Improved
+
+- **设置图标合并** — 设置齿轮图标合并到指标状态栏项中（最右侧），不再独立占位，状态栏更紧凑
+- **CPU 占用大幅降低** — 从 11-15% 降至 ~3%：GPUService 合并 IOKit 枚举并缓存结果；BatteryService 缓存 service handle；SMCService 温度/风扇缓存多个 tick；ProcessNetworkService 移除阻塞 sleep；ProcessMemoryService 用 libproc 替代 fork+exec /bin/ps
+
+---
+
 ## [v1.7.0] - 2026-04-02
 
 ### 修复 / Fixed
