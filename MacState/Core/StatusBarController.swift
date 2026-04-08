@@ -15,10 +15,10 @@ private enum MetricSegmentKind: CaseIterable {
 }
 
 @MainActor
-final class StatusBarController: NSObject, NSPopoverDelegate {
+final class StatusBarController: NSObject {
     private let metricsItem: NSStatusItem
 
-    private let popover = NSPopover()
+    private var settingsPanel: NSPanel?
     private var cancellables = Set<AnyCancellable>()
     private let manager: MonitorManager
 
@@ -67,7 +67,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
         super.init()
 
-        setupPopover()
+        setupSettingsPanel()
         setupMetricsButton()
         setupInitialSegmentVisibility()
         observeDataChanges()
@@ -89,18 +89,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     // MARK: - Setup
 
-    private func setupPopover() {
-        popover.contentSize = NSSize(width: 280, height: 400)
-        popover.behavior = .transient
-        popover.animates = true
-        popover.delegate = self
-    }
-
-    nonisolated func popoverDidClose(_ notification: Notification) {
-        MainActor.assumeIsolated {
-            popover.contentViewController = nil
-            hostingController = nil
-        }
+    private func setupSettingsPanel() {
     }
 
     private func setupMetricsButton() {
@@ -574,7 +563,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func refreshPopover() {
-        if popover.isShown {
+        if let panel = settingsPanel, panel.isVisible {
             hostingController?.rootView = PopoverView(manager: manager)
         }
     }
@@ -634,16 +623,41 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func toggleSettingsPopover(button: NSStatusBarButton) {
         dismissActiveTip()
-        if popover.isShown {
-            popover.performClose(button)
-        } else {
-            let hc = NSHostingController(rootView: PopoverView(manager: manager))
-            hostingController = hc
-            popover.contentViewController = hc
-            let rect = segmentRect(for: .settings, in: button)
-            popover.show(relativeTo: rect, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
+        if let panel = settingsPanel, panel.isVisible {
+            panel.close()
+            settingsPanel = nil
+            hostingController = nil
+            return
         }
+
+        let hc = NSHostingController(rootView: PopoverView(manager: manager))
+        hostingController = hc
+
+        let panelW: CGFloat = 280
+        let panelH: CGFloat = 400
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: panelW, height: panelH),
+            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.isFloatingPanel = true
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isMovableByWindowBackground = true
+        panel.contentViewController = hc
+        panel.isReleasedWhenClosed = false
+
+        if let screen = NSScreen.main {
+            let screenFrame = screen.visibleFrame
+            let x = screenFrame.midX - panelW / 2
+            let y = screenFrame.midY - panelH / 2
+            panel.setFrameOrigin(NSPoint(x: x, y: y))
+        }
+
+        panel.makeKeyAndOrderFront(nil)
+        settingsPanel = panel
     }
 
     private func showCpuUsageTooltip(button: NSStatusBarButton) {
