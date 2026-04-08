@@ -23,9 +23,6 @@ final class ProcessNetworkService {
     }
 
     func topProcesses(limit: Int = 10) -> [ProcessNetworkUsage] {
-        let result = computeTop(limit: limit)
-        if !result.isEmpty { return result }
-        Thread.sleep(forTimeInterval: 1.0)
         return computeTop(limit: limit)
     }
 
@@ -106,7 +103,17 @@ final class ProcessNetworkService {
             return [:]
         }
 
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let deadline = DispatchTime.now() + .seconds(3)
+        let done = DispatchSemaphore(value: 0)
+        var data = Data()
+        DispatchQueue.global(qos: .utility).async {
+            data = pipe.fileHandleForReading.readDataToEndOfFile()
+            done.signal()
+        }
+        if done.wait(timeout: deadline) == .timedOut {
+            task.terminate()
+            return [:]
+        }
         task.waitUntilExit()
 
         guard let output = String(data: data, encoding: .utf8) else { return [:] }

@@ -39,7 +39,16 @@ struct BatteryInfo {
 final class BatteryService {
     static let shared = BatteryService()
 
+    // Cache AppleSmartBattery service handle to avoid IOServiceGetMatchingService every tick
+    private var cachedService: io_service_t = 0
+
     private init() {}
+
+    private func smartBatteryService() -> io_service_t {
+        if cachedService != 0 { return cachedService }
+        cachedService = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        return cachedService
+    }
 
     private func powerSourceDescription() -> [String: Any]? {
         let psInfo = IOPSCopyPowerSourcesInfo().takeRetainedValue()
@@ -56,11 +65,8 @@ final class BatteryService {
     }
 
     static var hasBattery: Bool {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
-        if service != 0 {
-            IOObjectRelease(service)
-            return true
-        }
+        let service = shared.smartBatteryService()
+        if service != 0 { return true }
         return shared.powerSourceDescription() != nil
     }
 
@@ -84,9 +90,8 @@ final class BatteryService {
             }
         }
 
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        let service = smartBatteryService()
         guard service != 0 else { return result }
-        defer { IOObjectRelease(service) }
 
         var props: Unmanaged<CFMutableDictionary>?
         guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,

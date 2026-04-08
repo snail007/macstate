@@ -13,6 +13,19 @@ public final class SMCService {
     private let intelTemperatureKeys = ["TC0P", "TC0D", "TC0E", "TC0F"]
     private let appleSiliconTemperatureKeys = ["Tp09", "Tp0T", "Tp01", "Tp05"]
 
+    private var knownTempKey: String?
+    private var cachedTemp: Double?
+    private var tempTick: UInt64 = 0
+    private var cachedFans: [(current: Double, min: Double, max: Double)]?
+    private var fanTick: UInt64 = 0
+    private(set) var tickCounter: UInt64 = 0
+    private let tempCacheTicks: UInt64 = 3   // ~9s at 3s interval
+    private let fanCacheTicks: UInt64 = 2    // ~6s at 3s interval
+
+    func advanceTick() {
+        tickCounter &+= 1
+    }
+
     private init() {
         openConnection()
     }
@@ -22,9 +35,20 @@ public final class SMCService {
     }
 
     public func cpuTemperature() -> Double? {
+        if let cached = cachedTemp, tickCounter < tempTick + tempCacheTicks {
+            return cached
+        }
+        if let key = knownTempKey, let value = readNumericValue(forKey: key), value > 0, value < 150 {
+            cachedTemp = value
+            tempTick = tickCounter
+            return value
+        }
         let keys = intelTemperatureKeys + appleSiliconTemperatureKeys
         for key in keys {
             if let value = readNumericValue(forKey: key), value > 0, value < 150 {
+                knownTempKey = key
+                cachedTemp = value
+                tempTick = tickCounter
                 return value
             }
         }
@@ -58,6 +82,9 @@ public final class SMCService {
     }
 
     public func allFanSpeeds() -> [(current: Double, min: Double, max: Double)] {
+        if let cached = cachedFans, tickCounter < fanTick + fanCacheTicks {
+            return cached
+        }
         let count = fanCount()
         guard count > 0 else { return [] }
 
@@ -71,6 +98,8 @@ public final class SMCService {
             output.append((current: current, min: min, max: max))
         }
 
+        cachedFans = output
+        fanTick = tickCounter
         return output
     }
 

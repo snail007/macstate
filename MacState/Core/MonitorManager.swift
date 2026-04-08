@@ -96,11 +96,13 @@ final class MonitorManager: ObservableObject {
 
         workQueue.async { [weak self] in
             let cpu = CPUService.shared.totalUsage()
+            SMCService.shared.advanceTick()
             let temp = cpuTempEnabled ? SMCService.shared.cpuTemperature() ?? 0 : 0
             let mem = memoryEnabled ? MemoryService.shared.usage() : nil
             let fans = fanEnabled ? SMCService.shared.allFanSpeeds() : nil
             let net = networkEnabled ? NetworkService.shared.currentSpeed() : nil
             let bat = batteryEnabled ? BatteryService.shared.info() : nil
+            GPUService.shared.advanceTick()
             let gpu = gpuEnabled ? GPUService.shared.gpuUsage() : -1.0
             let gpuT = gpuTempEnabled ? GPUService.shared.gpuTemperature() ?? 0 : 0.0
 

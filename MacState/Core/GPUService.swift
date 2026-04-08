@@ -8,6 +8,16 @@ final class GPUService {
     private let smcFallbackAMD = "TGDD"
     private let smcFallbackIntel = "TCGC"
 
+    // Cache: single IOKit enumeration serves both usage and temperature
+    private struct GPUSnapshot {
+        let usages: [(name: String, usage: Double)]
+        let temps: [(label: String, temp: Double)]
+        let tick: UInt64
+    }
+    private var cached: GPUSnapshot?
+    private var tickCounter: UInt64 = 0
+    private let cacheTicks: UInt64 = 5  // reuse for 5 ticks (~15s at 3s interval)
+
     private init() {}
 
     /// Returns a raw type key: "discrete" or "integrated".
@@ -20,6 +30,11 @@ final class GPUService {
         return "integrated"
     }
 
+    /// Advance tick counter; call once per MonitorManager refresh cycle
+    func advanceTick() {
+        tickCounter &+= 1
+    }
+
     /// Returns max GPU utilization across ALL GPUs as percentage (0-100), or -1 if unavailable
     func gpuUsage() -> Double {
         let all = allGPUUsages()
@@ -28,21 +43,52 @@ final class GPUService {
     }
 
     func allGPUUsages() -> [(name: String, usage: Double)] {
+        return ensureSnapshot().usages
+    }
+
+    func gpuTemperature() -> Double? {
+        let temps = allGPUTemperatures()
+        return temps.map { $0.temp }.max()
+    }
+
+    func allGPUTemperatures() -> [(label: String, temp: Double)] {
+        return ensureSnapshot().temps
+    }
+
+    // MARK: - Internal
+
+    private func ensureSnapshot() -> GPUSnapshot {
+        if let c = cached, tickCounter < c.tick + cacheTicks {
+            return c
+        }
+        let snap = fetchSnapshot()
+        cached = snap
+        return snap
+    }
+
+    private func fetchSnapshot() -> GPUSnapshot {
+        var usages: [(name: String, usage: Double)] = []
+        var temps: [(label: String, temp: Double)] = []
+
         var iterator: io_iterator_t = 0
-        let result = IOServiceGetMatchingServices(
+        let kr = IOServiceGetMatchingServices(
             kIOMainPortDefault,
             IOServiceMatching("IOAccelerator"),
             &iterator
         )
-        guard result == KERN_SUCCESS else { return [] }
+        guard kr == KERN_SUCCESS else {
+            return GPUSnapshot(usages: [], temps: [], tick: tickCounter)
+        }
         defer { IOObjectRelease(iterator) }
 
-        var gpus: [(name: String, usage: Double)] = []
         var entry: io_object_t = IOIteratorNext(iterator)
         while entry != 0 {
             var properties: Unmanaged<CFMutableDictionary>?
-            let kr = IORegistryEntryCreateCFProperties(entry, &properties, kCFAllocatorDefault, 0)
-            if kr == KERN_SUCCESS, let dict = properties?.takeRetainedValue() as? [String: Any] {
+            let propKr = IORegistryEntryCreateCFProperties(entry, &properties, kCFAllocatorDefault, 0)
+            if propKr == KERN_SUCCESS, let dict = properties?.takeRetainedValue() as? [String: Any] {
+                let ioClass = dict["IOClass"] as? String ?? ""
+                let typeKey = gpuTypeKey(ioClass: ioClass)
+
                 if let stats = dict["PerformanceStatistics"] as? [String: Any] {
                     var usage: Double? = nil
                     if let val = stats["GPU Activity(%)"] as? Int {
@@ -52,8 +98,22 @@ final class GPUService {
                         usage = Double(val)
                     }
                     if let u = usage {
-                        let ioClass = dict["IOClass"] as? String ?? ""
-                        gpus.append((name: gpuTypeKey(ioClass: ioClass), usage: u))
+                        usages.append((name: typeKey, usage: u))
+                    }
+
+                    if let t = stats["Temperature(C)"] as? Int, t > 0, t < 150 {
+                        temps.append((label: typeKey, temp: Double(t)))
+                    } else {
+                        let cls = ioClass.lowercased()
+                        if cls.contains("amd") {
+                            if let v = SMCService.shared.readKey(smcFallbackAMD), v > 0, v < 150 {
+                                temps.append((label: typeKey, temp: v))
+                            }
+                        } else if cls.contains("intel") {
+                            if let v = SMCService.shared.readKey(smcFallbackIntel), v > 0, v < 150 {
+                                temps.append((label: typeKey, temp: v))
+                            }
+                        }
                     }
                 }
             } else {
@@ -62,58 +122,7 @@ final class GPUService {
             IOObjectRelease(entry)
             entry = IOIteratorNext(iterator)
         }
-
-        return gpus
-    }
-
-    func gpuTemperature() -> Double? {
-        let temps = allGPUTemperatures()
-        return temps.map { $0.temp }.max()
-    }
-
-    func allGPUTemperatures() -> [(label: String, temp: Double)] {
-        var results: [(label: String, temp: Double)] = []
-        var iterator: io_iterator_t = 0
-        let kr = IOServiceGetMatchingServices(
-            kIOMainPortDefault,
-            IOServiceMatching("IOAccelerator"),
-            &iterator
-        )
-        guard kr == KERN_SUCCESS else { return results }
-        defer { IOObjectRelease(iterator) }
-
-        var entry: io_object_t = IOIteratorNext(iterator)
-        while entry != 0 {
-            var properties: Unmanaged<CFMutableDictionary>?
-            let propKr = IORegistryEntryCreateCFProperties(entry, &properties, kCFAllocatorDefault, 0)
-            if propKr == KERN_SUCCESS, let dict = properties?.takeRetainedValue() as? [String: Any] {
-                let ioClass = dict["IOClass"] as? String ?? ""
-
-                var temp: Double? = nil
-                if let stats = dict["PerformanceStatistics"] as? [String: Any],
-                   let t = stats["Temperature(C)"] as? Int, t > 0, t < 150 {
-                    temp = Double(t)
-                }
-
-                let cls = ioClass.lowercased()
-                if temp == nil {
-                    if cls.contains("amd") {
-                        if let v = SMCService.shared.readKey(smcFallbackAMD), v > 0, v < 150 { temp = v }
-                    } else if cls.contains("intel") {
-                        if let v = SMCService.shared.readKey(smcFallbackIntel), v > 0, v < 150 { temp = v }
-                    }
-                }
-
-                if let t = temp {
-                    results.append((label: gpuTypeKey(ioClass: ioClass), temp: t))
-                }
-            } else {
-                properties?.release()
-            }
-            IOObjectRelease(entry)
-            entry = IOIteratorNext(iterator)
-        }
-        return results
+        return GPUSnapshot(usages: usages, temps: temps, tick: tickCounter)
     }
 
     /// Whether this machine has a GPU we can monitor

@@ -23,59 +23,56 @@ final class ProcessMemoryService {
     private init() {}
 
     func topProcesses(limit: Int = 10) -> [ProcessMemoryUsage] {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/bin/ps")
-        task.arguments = ["-axo", "pid,rss,args"]
+        let pids = listAllPids()
+        guard !pids.isEmpty else { return [] }
 
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = FileHandle.nullDevice
+        var lightweight: [(pid: Int32, rss: UInt64)] = []
+        lightweight.reserveCapacity(pids.count)
+        let infoSize = Int32(MemoryLayout<proc_taskinfo>.size)
 
-        do {
-            try task.run()
-        } catch {
-            return []
+        for pid in pids {
+            var taskInfo = proc_taskinfo()
+            let ret = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &taskInfo, infoSize)
+            guard ret == infoSize else { continue }
+            let rss = taskInfo.pti_resident_size
+            guard rss > 0 else { continue }
+            lightweight.append((pid: pid, rss: rss))
         }
 
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-
-        guard let output = String(data: data, encoding: .utf8) else { return [] }
-
-        var lightweight: [(pid: Int32, rssKB: UInt64, comm: String)] = []
-        let lines = output.components(separatedBy: "\n")
-
-        for line in lines.dropFirst() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { continue }
-
-            let parts = trimmed.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            guard parts.count >= 3 else { continue }
-
-            guard let pid = Int32(parts[0]) else { continue }
-            guard let rssKB = UInt64(parts[1]) else { continue }
-            guard rssKB > 0 else { continue }
-
-            lightweight.append((pid: pid, rssKB: rssKB, comm: String(parts[2])))
-        }
-
-        lightweight.sort { $0.rssKB > $1.rssKB }
+        lightweight.sort { $0.rss > $1.rss }
         let topEntries = lightweight.prefix(limit)
 
         var results: [ProcessMemoryUsage] = []
         for entry in topEntries {
-            let memoryBytes = entry.rssKB * 1024
-            let resolved = resolveProcess(pid: entry.pid, fallback: entry.comm)
+            let resolved = resolveProcess(pid: entry.pid, fallback: processPath(pid: entry.pid))
             results.append(ProcessMemoryUsage(
                 pid: entry.pid,
                 name: resolved.name,
                 icon: resolved.icon,
-                memoryBytes: memoryBytes,
-                command: entry.comm
+                memoryBytes: entry.rss,
+                command: processPath(pid: entry.pid)
             ))
         }
 
         return results
+    }
+
+    private func listAllPids() -> [pid_t] {
+        let estimated = proc_listallpids(nil, 0)
+        guard estimated > 0 else { return [] }
+        let capacity = Int(estimated) * 2
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let bufSize = Int32(capacity * MemoryLayout<pid_t>.size)
+        let actual = proc_listallpids(&pids, bufSize)
+        guard actual > 0 else { return [] }
+        return Array(pids.prefix(Int(actual)))
+    }
+
+    private func processPath(pid: Int32) -> String {
+        var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let ret = proc_pidpath(pid, &pathBuffer, UInt32(MAXPATHLEN))
+        if ret > 0 { return String(cString: pathBuffer) }
+        return ""
     }
 
     private func resolveProcess(pid: Int32, fallback: String) -> (name: String, icon: NSImage?) {
