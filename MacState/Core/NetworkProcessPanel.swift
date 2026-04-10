@@ -10,7 +10,6 @@ final class NetworkProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDel
     private var processes: [ProcessNetworkUsage] = []
     private var expandedPid: Int32? = nil
     private var expandedConnections: [ConnectionInfo] = []
-    private var refreshTimer: Timer?
     private var detailPanel: NSWindow?
     private var lastUpload: String = ""
     private var lastDownload: String = ""
@@ -38,7 +37,7 @@ final class NetworkProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDel
 
     func toggle(upload: String, download: String) {
         if let p = panel, p.isVisible {
-            stopRefreshTimer()
+            MonitorManager.shared.unregisterPanelRefresh(id: "network")
             p.orderOut(nil)
             return
         }
@@ -62,7 +61,7 @@ final class NetworkProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDel
         expandedPid = nil
         expandedConnections = []
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        MonitorManager.shared.sharedWorkQueue.async {
             let result = ProcessNetworkService.shared.topProcesses(limit: 10)
             DispatchQueue.main.async {
                 self.processes = result
@@ -70,29 +69,16 @@ final class NetworkProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDel
                 tableView.reloadData()
                 self.positionPanel(panel)
                 panel.makeKeyAndOrderFront(nil)
-                self.startRefreshTimer()
+                MonitorManager.shared.registerPanelRefresh(id: "network") { [weak self] in
+                    self?.refreshData()
+                }
             }
         }
-    }
-
-    private func startRefreshTimer() {
-        stopRefreshTimer()
-        let interval = MonitorManager.shared.refreshInterval
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refreshData()
-            }
-        }
-    }
-
-    private func stopRefreshTimer() {
-        refreshTimer?.invalidate()
-        refreshTimer = nil
     }
 
     private func refreshData() {
         guard let panel = panel, panel.isVisible, let tableView = tableView else {
-            stopRefreshTimer()
+            MonitorManager.shared.unregisterPanelRefresh(id: "network")
             return
         }
 
@@ -102,7 +88,7 @@ final class NetworkProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDel
         lastDownload = speed.downloadFormatted
         summaryLabel?.stringValue = "\(l.upload): \(lastUpload)  \(l.download): \(lastDownload)"
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        MonitorManager.shared.sharedWorkQueue.async {
             let result = ProcessNetworkService.shared.topProcesses(limit: 10)
             DispatchQueue.main.async { [weak self] in
                 guard let self, let panel = self.panel, panel.isVisible else { return }
@@ -299,7 +285,7 @@ final class NetworkProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDel
                 expandedConnections = []
             } else {
                 expandedPid = proc.pid
-                DispatchQueue.global(qos: .userInitiated).async {
+                MonitorManager.shared.sharedWorkQueue.async {
                     let conns = ConnectionService.shared.connections(forPid: proc.pid)
                         .filter { $0.state != "CLOSED" }
                         .sorted { ($0.state == "LISTEN" ? 0 : 1) < ($1.state == "LISTEN" ? 0 : 1) }

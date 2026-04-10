@@ -8,7 +8,6 @@ final class CPUProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private var tableView: NSTableView?
     private var summaryLabel: NSTextField?
     private var processes: [ProcessCPUUsage] = []
-    private var refreshTimer: Timer?
     private var detailPanel: NSWindow?
     private var lastCpuUsage: String = ""
 
@@ -24,7 +23,7 @@ final class CPUProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     func toggle(cpuUsage: String) {
         if let p = panel, p.isVisible {
-            stopRefreshTimer()
+            MonitorManager.shared.unregisterPanelRefresh(id: "cpu")
             p.orderOut(nil)
             return
         }
@@ -44,36 +43,23 @@ final class CPUProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDelegat
         updateColumnTitlesForLanguage()
         summaryLabel.stringValue = "\(L10n.shared.moduleName(.cpuUsage)): \(cpuUsage)"
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        MonitorManager.shared.sharedWorkQueue.async {
             let result = ProcessCPUService.shared.topProcesses(limit: 10)
             DispatchQueue.main.async {
                 self.processes = result
                 tableView.reloadData()
                 self.positionPanel(panel)
                 panel.makeKeyAndOrderFront(nil)
-                self.startRefreshTimer()
+                MonitorManager.shared.registerPanelRefresh(id: "cpu") { [weak self] in
+                    self?.refreshData()
+                }
             }
         }
-    }
-
-    private func startRefreshTimer() {
-        stopRefreshTimer()
-        let interval = MonitorManager.shared.refreshInterval
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refreshData()
-            }
-        }
-    }
-
-    private func stopRefreshTimer() {
-        refreshTimer?.invalidate()
-        refreshTimer = nil
     }
 
     private func refreshData() {
         guard let panel = panel, panel.isVisible, let tableView = tableView else {
-            stopRefreshTimer()
+            MonitorManager.shared.unregisterPanelRefresh(id: "cpu")
             return
         }
 
@@ -81,7 +67,7 @@ final class CPUProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDelegat
         lastCpuUsage = String(format: "%.1f%%", cpuValue)
         summaryLabel?.stringValue = "\(L10n.shared.moduleName(.cpuUsage)): \(lastCpuUsage)"
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        MonitorManager.shared.sharedWorkQueue.async {
             let result = ProcessCPUService.shared.topProcesses(limit: 10)
             DispatchQueue.main.async { [weak self] in
                 guard let self, let panel = self.panel, panel.isVisible else { return }

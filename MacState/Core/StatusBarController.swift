@@ -50,7 +50,6 @@ final class StatusBarController: NSObject {
     private var pendingBatteryIcon: String = "bolt.fill"
     private var pendingBatteryPercent: Int = 0
     private var renderScheduled = false
-    private var energyRefreshTimer: Timer?
 
     private var segmentRanges: [(MetricSegmentKind, ClosedRange<CGFloat>)] = []
 
@@ -926,9 +925,11 @@ final class StatusBarController: NSObject {
         let height: CGFloat = basicHeight + energyHeight + 10
         tip.contentSize = NSSize(width: max(260, totalW), height: height)
 
-        energyRefreshTimer?.invalidate()
-        energyRefreshTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-            guard self?.activeTip != nil else { return }
+        MonitorManager.shared.registerPanelRefresh(id: "energy") { [weak self] in
+            guard self?.activeTip != nil else {
+                MonitorManager.shared.unregisterPanelRefresh(id: "energy")
+                return
+            }
             updateEnergyRows()
         }
 
@@ -941,8 +942,7 @@ final class StatusBarController: NSObject {
     }
 
     private func dismissActiveTip() {
-        energyRefreshTimer?.invalidate()
-        energyRefreshTimer = nil
+        MonitorManager.shared.unregisterPanelRefresh(id: "energy")
         if let monitor = tipClickMonitor {
             NSEvent.removeMonitor(monitor)
             tipClickMonitor = nil

@@ -8,7 +8,6 @@ final class MemoryProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDele
     private var tableView: NSTableView?
     private var summaryLabel: NSTextField?
     private var processes: [ProcessMemoryUsage] = []
-    private var refreshTimer: Timer?
     private var detailPanel: NSWindow?
     private var lastMemoryInfo: String = ""
 
@@ -24,7 +23,7 @@ final class MemoryProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDele
 
     func toggle(memoryInfo: String) {
         if let p = panel, p.isVisible {
-            stopRefreshTimer()
+            MonitorManager.shared.unregisterPanelRefresh(id: "memory")
             p.orderOut(nil)
             return
         }
@@ -44,36 +43,23 @@ final class MemoryProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDele
         updateColumnTitlesForLanguage()
         summaryLabel.stringValue = "\(L10n.shared.moduleName(.memory)): \(memoryInfo)"
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        MonitorManager.shared.sharedWorkQueue.async {
             let result = ProcessMemoryService.shared.topProcesses(limit: 10)
             DispatchQueue.main.async {
                 self.processes = result
                 tableView.reloadData()
                 self.positionPanel(panel)
                 panel.makeKeyAndOrderFront(nil)
-                self.startRefreshTimer()
+                MonitorManager.shared.registerPanelRefresh(id: "memory") { [weak self] in
+                    self?.refreshData()
+                }
             }
         }
-    }
-
-    private func startRefreshTimer() {
-        stopRefreshTimer()
-        let interval = MonitorManager.shared.refreshInterval
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refreshData()
-            }
-        }
-    }
-
-    private func stopRefreshTimer() {
-        refreshTimer?.invalidate()
-        refreshTimer = nil
     }
 
     private func refreshData() {
         guard let panel = panel, panel.isVisible, let tableView = tableView else {
-            stopRefreshTimer()
+            MonitorManager.shared.unregisterPanelRefresh(id: "memory")
             return
         }
 
@@ -83,7 +69,7 @@ final class MemoryProcessPanel: NSObject, NSTableViewDataSource, NSTableViewDele
         lastMemoryInfo = "\(used)/\(total) (\(String(format: "%.0f%%", mem.usedPercentage)))"
         summaryLabel?.stringValue = "\(L10n.shared.moduleName(.memory)): \(lastMemoryInfo)"
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        MonitorManager.shared.sharedWorkQueue.async {
             let result = ProcessMemoryService.shared.topProcesses(limit: 10)
             DispatchQueue.main.async { [weak self] in
                 guard let self, let panel = self.panel, panel.isVisible else { return }

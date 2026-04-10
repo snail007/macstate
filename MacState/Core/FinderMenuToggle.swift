@@ -33,7 +33,7 @@ final class FinderMenuToggle: ObservableObject {
     }
 
     private static func activateExtensionDeferred() {
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             activateExtension(true)
         }
     }

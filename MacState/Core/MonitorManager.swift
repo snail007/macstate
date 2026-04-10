@@ -83,7 +83,16 @@ final class MonitorManager: ObservableObject {
         timer = nil
     }
 
-    private let workQueue = DispatchQueue(label: "com.snail007.macstate.monitor", qos: .utility)
+    let sharedWorkQueue = DispatchQueue(label: "com.snail007.macstate.monitor", qos: .utility)
+    private var panelRefreshCallbacks: [String: () -> Void] = [:]
+
+    func registerPanelRefresh(id: String, callback: @escaping () -> Void) {
+        panelRefreshCallbacks[id] = callback
+    }
+
+    func unregisterPanelRefresh(id: String) {
+        panelRefreshCallbacks.removeValue(forKey: id)
+    }
 
     private func refresh() {
         let cpuTempEnabled = CpuTempToggle.shared.enabled
@@ -94,7 +103,7 @@ final class MonitorManager: ObservableObject {
         let gpuEnabled = GpuToggle.shared.enabled
         let gpuTempEnabled = GpuTempToggle.shared.enabled
 
-        workQueue.async { [weak self] in
+        sharedWorkQueue.async { [weak self] in
             let cpu = CPUService.shared.totalUsage()
             SMCService.shared.advanceTick()
             let temp = cpuTempEnabled ? SMCService.shared.cpuTemperature() ?? 0 : 0
@@ -132,6 +141,10 @@ final class MonitorManager: ObservableObject {
                 }
                 if gpuEnabled && Int(self.gpuUsage) != Int(gpu) { self.gpuUsage = gpu }
                 if gpuTempEnabled && Int(self.gpuTemp) != Int(gpuT) { self.gpuTemp = gpuT }
+
+                for callback in self.panelRefreshCallbacks.values {
+                    callback()
+                }
             }
         }
     }

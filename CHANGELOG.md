@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.8.2] - 2026-04-10
+
+### 优化 / Improved
+
+- **线程数优化** — 消除 3 个进程面板独立定时器和队列，合并到 MonitorManager 统一调度；移除能耗 tooltip 独立 5s Timer，改用回调机制；FinderMenuToggle 避免不必要的全局队列调用
+
+---
+
 ## [v1.8.1] - 2026-04-08
 
 ### 修复 / Fixed
